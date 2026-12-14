@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Cliente
 
-SECRET_KEY = os.getenv('ABASTOCONECTA_SECRET_KEY','SOLO_DESARROLLO_CAMBIAR_ANTES_DE_PUBLICAR')
+SECRET_KEY = os.getenv("ABASTOCONECTA_SECRET_KEY", "")
+
+if len(SECRET_KEY) < 32:
+    raise RuntimeError(
+        "ABASTOCONECTA_SECRET_KEY debe contener "
+        "al menos 32 caracteres."
+    )
 ALGORITHM='HS256'
 auth_scheme=HTTPBearer(auto_error=False)
 
