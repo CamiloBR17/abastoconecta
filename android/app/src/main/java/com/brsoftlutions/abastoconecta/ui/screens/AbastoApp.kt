@@ -1,6 +1,13 @@
 package com.brsoftlutions.abastoconecta.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,7 +59,7 @@ import java.util.Locale
 
 private val forma = RoundedCornerShape(18.dp)
 private fun moneda(valor: String): String = moneda(valor.toBigDecimalOrNull() ?: BigDecimal.ZERO)
-private fun moneda(valor: BigDecimal): String = NumberFormat.getCurrencyInstance(Locale("es", "MX")).format(valor)
+private fun moneda(valor: BigDecimal): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("es-MX")).format(valor)
 private fun total(productos: List<ProductoDto>, carrito: Map<Int, Int>): BigDecimal = carrito.entries.fold(BigDecimal.ZERO) { acc, (id, qty) ->
     val precio = productos.firstOrNull { it.id == id }?.precio?.toBigDecimalOrNull() ?: BigDecimal.ZERO
     acc + precio.multiply(BigDecimal.valueOf(qty.toLong()))
@@ -83,7 +90,7 @@ fun AbastoApp(vm: AbastoViewModel) {
             }
         },
         bottomBar = {
-            if (principal) NavigationBar(containerColor = Color.White) {
+            if (principal) NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
                 tabs.forEach { (destino, etiqueta) ->
                     NavigationBarItem(
                         selected = ruta == destino,
@@ -110,24 +117,39 @@ fun AbastoApp(vm: AbastoViewModel) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             AnimatedVisibility(s.mensaje != null) { Mensaje(s, vm::limpiarMensaje) }
             if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            NavHost(navController = nav, startDestination = "catalogo", modifier = Modifier.weight(1f)) {
-                composable("catalogo") { Catalogo(s, vm, { nav.navigate("producto/$it") }) }
+            NavHost(
+                navController = nav, startDestination = "catalogo", modifier = Modifier.weight(1f),
+                enterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(240)) { it / 14 } },
+                exitTransition = { fadeOut(tween(140)) },
+                popEnterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(240)) { -it / 14 } },
+                popExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { it / 14 } }
+            ) {
+                composable("catalogo") { Catalogo(s, vm, { nav.navigate("producto/$it") }, { nav.navigate("carrito") { popUpTo("catalogo"); launchSingleTop = true } }) }
                 composable("producto/{id}") { e ->
                     val id = e.arguments?.getString("id")?.toIntOrNull() ?: -1
                     LaunchedEffect(id) { if (id > 0) vm.producto(id) }
                     DetalleProducto(s, id, vm) { nav.navigate("carrito") { popUpTo("catalogo") } }
                 }
-                composable("carrito") { Carrito(s, vm) { nav.navigate("pedidos") { popUpTo("catalogo") } } }
+                composable("carrito") { Carrito(s, vm, { nav.navigate("pedidos") { popUpTo("catalogo"); launchSingleTop = true } }, { nav.popBackStack("catalogo", false) }) }
                 composable("pedidos") {
-                    LaunchedEffect(Unit) { vm.historial() }
-                    Historial(s, vm) { nav.navigate("pedido/$it") }
+                    // Al volver con una solicitud aún activa, esperar a que se libere.
+                    var solicitar by remember { mutableStateOf(true) }
+                    LaunchedEffect(s.busy) {
+                        if (solicitar && !s.busy) {
+                            solicitar = false
+                            vm.historial()
+                        }
+                    }
+                    Historial(s, vm, { nav.navigate("pedido/$it") }, { nav.popBackStack("catalogo", false) })
                 }
                 composable("pedido/{id}") { e ->
                     val id = e.arguments?.getString("id")?.toIntOrNull() ?: -1
                     LaunchedEffect(id) { if (id > 0) vm.pedido(id) }
                     DetallePedido(s, id, vm)
                 }
-                composable("cuenta") { Cuenta(s, vm) }
+                composable("cuenta") { Cuenta(s, vm) { destino ->
+                    nav.navigate(destino) { popUpTo("catalogo"); launchSingleTop = true }
+                } }
             }
         }
     }
@@ -155,12 +177,7 @@ private fun LineIcon(kind: String, tint: Color, modifier: Modifier = Modifier.si
 
 @Composable
 private fun Marca(modifier: Modifier = Modifier, invertida: Boolean = false) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (invertida) Lima else Bosque), contentAlignment = Alignment.Center) {
-            LineIcon("caja", if (invertida) Bosque else Lima, Modifier.size(25.dp))
-        }
-        Text("abastoconecta", color = if (invertida) Color.White else Bosque, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    CommerceBrand(modifier, invertida)
 }
 
 @Composable
@@ -180,134 +197,6 @@ private fun Accion(texto: String, accion: () -> Unit, enabled: Boolean = true, m
 }
 
 @Composable
-private fun Login(s: AbastoState, vm: AbastoViewModel) {
-    var correo by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
-    Scaffold(containerColor = Marfil) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Surface(color = Bosque, shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Marca(invertida = true)
-                    Text("TU NEGOCIO · TU RITMO", color = Lima, style = MaterialTheme.typography.labelLarge)
-                    Text("Abastece.\nCrece. Conecta.", color = Color.White, style = MaterialTheme.typography.headlineLarge)
-                    Text("Los productos que tu negocio necesita, en un solo lugar.", color = Color(0xFFD9E4DA), style = MaterialTheme.typography.bodyLarge)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LineIcon("caja", Lima, Modifier.size(74.dp)) }
-                }
-            }
-            Text("Bienvenido a AbastoConecta", style = MaterialTheme.typography.headlineMedium, color = Bosque)
-            Text("Ingresa a tu cuenta de cliente para gestionar tus compras.", color = TextoSecundario)
-            Mensaje(s, vm::limpiarMensaje)
-            OutlinedTextField(value = correo, onValueChange = { correo = it }, label = { Text("Correo electrónico") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !s.busy)
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Contraseña") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Ocultar" else "Ver") } }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !s.busy)
-            Accion(if (s.busy) "Iniciando sesión…" else "Iniciar sesión", { vm.login(correo, password) }, !s.busy)
-            if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text("Acceso para clientes registrados · Entorno de demostración", color = TextoSecundario, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun Foto(p: ProductoDto, modifier: Modifier) {
-    val url = p.imagenUrl.orEmpty().let { if (it.startsWith("/")) "http://10.0.2.2:8000$it" else it }
-    var fallo by remember(url) { mutableStateOf(false) }
-    Box(modifier.clip(RoundedCornerShape(13.dp)).background(VerdeSuave), contentAlignment = Alignment.Center) {
-        if (url.isNotBlank() && !fallo) {
-            AsyncImage(model = url, contentDescription = p.nombre, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp), onError = { fallo = true })
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                LineIcon("caja", Color(0xFF769180), Modifier.size(42.dp))
-                Text("Sin fotografía", style = MaterialTheme.typography.labelSmall, color = TextoSecundario)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int) -> Unit) {
-    var buscar by rememberSaveable { mutableStateOf("") }
-    var categoria by rememberSaveable { mutableStateOf<Int?>(null) }
-    val consulta = buscar.trim()
-    val gridState = rememberLazyGridState()
-    val normalizar: (String) -> String = { texto ->
-        Normalizer.normalize(texto, Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
-    }
-    val filtrados = s.productos.filter { p ->
-        (categoria == null || p.categoriaId == categoria) &&
-            normalizar("${p.nombre} ${p.marca} ${p.presentacion}").contains(normalizar(consulta))
-    }
-    LaunchedEffect(consulta, categoria) {
-        if (filtrados.isNotEmpty()) gridState.scrollToItem(0)
-    }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(color = Bosque, shape = RoundedCornerShape(20.dp)) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("ABASTO PARA TU NEGOCIO", color = Lima, style = MaterialTheme.typography.labelMedium)
-                        Text("Tu negocio, siempre abastecido.", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        Text("Consulta precios y existencias.", color = Color(0xFFD9E4DA), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    LineIcon("caja", Lima, Modifier.size(48.dp))
-                }
-            }
-            OutlinedTextField(
-                value = buscar,
-                onValueChange = { buscar = it; if (it.isNotBlank()) categoria = null },
-                label = { Text("Buscar en todo el catálogo") },
-                trailingIcon = { if (buscar.isNotEmpty()) TextButton(onClick = { buscar = "" }) { Text("Borrar") } },
-                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)
-            )
-        }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            item { FilterChip(selected = categoria == null, onClick = { categoria = null; buscar = "" }, label = { Text("Todos") }) }
-            items(s.categorias, key = { it.id }) { c -> FilterChip(selected = categoria == c.id, onClick = { categoria = c.id; buscar = "" }, label = { Text(c.nombre) }) }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Catálogo", style = MaterialTheme.typography.titleLarge, color = Bosque, modifier = Modifier.weight(1f))
-            Text("${filtrados.size} productos", color = TextoSecundario, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (filtrados.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                if (s.busy) {
-                    CircularProgressIndicator()
-                    Text("Cargando productos…", color = TextoSecundario)
-                } else {
-                    Text(if (s.error && s.productos.isEmpty()) "No pudimos cargar el catálogo" else "No encontramos productos", style = MaterialTheme.typography.titleLarge, color = Bosque)
-                    Text("Prueba otra búsqueda o vuelve a consultar el catálogo.", color = TextoSecundario)
-                    if (consulta.isNotEmpty() || categoria != null) {
-                        TextButton(onClick = { buscar = ""; categoria = null }) { Text("Ver todos los productos") }
-                    } else {
-                        TextButton(onClick = vm::catalogo) { Text("Actualizar catálogo") }
-                    }
-                }
-            }
-        } else
-        LazyVerticalGrid(columns = GridCells.Fixed(2), state = gridState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(filtrados, key = { it.id }) { p ->
-                Card(shape = forma, colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Column(Modifier.clickable(enabled = !s.busy) { abrir(p.id) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Foto(p, Modifier.fillMaxWidth().aspectRatio(1.15f))
-                            Text(p.marca, color = TextoSecundario, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                            Text(p.nombre, fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(p.presentacion, color = TextoSecundario, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(moneda(p.precio), style = MaterialTheme.typography.titleMedium, color = Bosque)
-                            Text(if (p.stock > 0) "${p.stock} disponibles" else "Agotado", color = if (p.stock > 0) TextoSecundario else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                        }
-                        val qty = s.carrito[p.id] ?: 0
-                        Accion(if (qty > 0) "Agregar · $qty" else "Agregar", { vm.cantidad(p.id, 1) }, !s.busy && !s.pendiente && qty < p.stock)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun Cantidad(qty: Int, quitar: () -> Unit, sumar: () -> Unit, enabled: Boolean, puedeSumar: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = quitar, enabled = enabled && qty > 0, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp), shape = RoundedCornerShape(12.dp)) { Text("−", style = MaterialTheme.typography.titleLarge) }
@@ -317,91 +206,139 @@ private fun Cantidad(qty: Int, quitar: () -> Unit, sumar: () -> Unit, enabled: B
 }
 
 @Composable
-private fun DetalleProducto(s: AbastoState, id: Int, vm: AbastoViewModel, carrito: () -> Unit) {
-    val p = s.detalleProducto?.takeIf { it.id == id } ?: s.productos.firstOrNull { it.id == id }
-    if (p == null) { Text("Producto no disponible", Modifier.padding(20.dp)); return }
-    val qty = s.carrito[p.id] ?: 0
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Foto(p, Modifier.fillMaxWidth().height(250.dp))
-        Text(p.marca, color = TextoSecundario)
-        Text(p.nombre, style = MaterialTheme.typography.headlineLarge, color = Bosque)
-        Text(p.presentacion, style = MaterialTheme.typography.bodyLarge)
-        Text(moneda(p.precio), style = MaterialTheme.typography.headlineMedium, color = Bosque)
-        Text("${p.stock} unidades disponibles · MXN", color = TextoSecundario)
-        HorizontalDivider()
-        Text("Cantidad en carrito", style = MaterialTheme.typography.titleMedium)
-        Cantidad(qty, { vm.cantidad(p.id,-1) }, { vm.cantidad(p.id,1) }, !s.busy && !s.pendiente, qty < p.stock)
-        Accion("Ver carrito", carrito, !s.busy)
+private fun EstadoPedido(p: PedidoDto) {
+    val confirmado = p.estado == "CONFIRMADO"
+    val cancelado = p.estado == "CANCELADO"
+    val tint = if (confirmado) Color(0xFF275C3E) else if (cancelado) Color(0xFF963B33) else TextoSecundario
+    Surface(color = if (confirmado) VerdeSuave else if (cancelado) Color(0xFFF8E9E4) else Color(0xFFF0ECE8), shape = RoundedCornerShape(50.dp)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+            Text(p.estado.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() }, color = tint, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
+private fun fechaComercial(valor: String?): String {
+    val iso = valor?.take(10).orEmpty()
+    return runCatching { java.time.LocalDate.parse(iso).format(java.time.format.DateTimeFormatter.ofPattern("d MMM uuuu", Locale.forLanguageTag("es-MX"))) }.getOrDefault(iso)
+}
+
+internal fun AbastoState.historialConfirmado() = cargaHistorial == CargaHistorial.LISTO
+
 @Composable
-private fun Carrito(s: AbastoState, vm: AbastoViewModel, historial: () -> Unit) {
-    var confirmar by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Tu carrito", style = MaterialTheme.typography.headlineLarge, color = Bosque)
-        Text("${s.carrito.values.sum()} unidades · ${s.carrito.size} productos", color = TextoSecundario)
-        if (s.pendiente) Text("Confirmación pendiente. Reintenta el mismo pedido; las cantidades permanecen bloqueadas para evitar duplicados.", color = MaterialTheme.colorScheme.error)
-        if (s.carrito.isEmpty()) Text("Tu carrito está vacío. Agrega productos desde el catálogo.", color = TextoSecundario)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(s.carrito.entries.toList(), key = { it.key }) { (id, qty) ->
-                val p = s.productos.firstOrNull { it.id == id }
-                Surface(color = Color.White, shape = forma) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (p != null) Foto(p, Modifier.size(64.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p?.nombre ?: "Producto #$id", style = MaterialTheme.typography.titleMedium)
-                                Text(p?.presentacion.orEmpty(), color = TextoSecundario)
-                                Text(p?.let { moneda(it.precio) } ?: "Precio por consultar", color = Bosque)
-                            }
+private fun Historial(s: AbastoState, vm: AbastoViewModel, abrir: (Int) -> Unit, catalogo: () -> Unit) {
+    var filtro by rememberSaveable { mutableStateOf("Todos") }
+    val datosActuales = s.historialConfirmado()
+    val fallo = s.cargaHistorial == CargaHistorial.ERROR
+    val hayAnteriores = s.pedidos.isNotEmpty()
+    val activos = s.pedidos.count { it.estado == "CONFIRMADO" }
+    val cancelados = s.pedidos.count { it.estado == "CANCELADO" }
+    val visibles = s.pedidos.filter { filtro == "Todos" || (filtro == "Confirmados" && it.estado == "CONFIRMADO") || (filtro == "Cancelados" && it.estado == "CANCELADO") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("GESTIÓN COMERCIAL", style = MaterialTheme.typography.labelMedium, color = Color(0xFF306749))
+                    Text("Mis pedidos", style = MaterialTheme.typography.headlineLarge, color = Bosque)
+                }
+                if (datosActuales) {
+                    TextButton(onClick = vm::historial, enabled = !s.busy) { Text("Actualizar") }
+                }
+            }
+        }
+        if (!datosActuales) {
+            item {
+                Surface(
+                    shape = forma, color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE0E2D8))
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (fallo) {
+                            Text(
+                                "No se pudo actualizar el historial",
+                                style = MaterialTheme.typography.titleLarge, color = Bosque
+                            )
+                            Text(
+                                s.avisoHistorial ?: "Vuelve a intentarlo.",
+                                style = MaterialTheme.typography.bodyMedium, color = TextoSecundario
+                            )
+                            Accion("Reintentar", vm::historial, enabled = !s.busy)
+                        } else {
+                            Text("Consultando pedidos…", style = MaterialTheme.typography.titleMedium, color = Bosque)
                         }
-                        Cantidad(qty, { vm.cantidad(id,-1) }, { vm.cantidad(id,1) }, !s.busy && !s.pendiente, p != null && qty < p.stock)
+                        if (hayAnteriores) {
+                            Text(
+                                "Se muestran los últimos pedidos disponibles de esta sesión.",
+                                style = MaterialTheme.typography.bodySmall, color = TextoSecundario
+                            )
+                        }
+                    }
+                }
+            }
+            if (!hayAnteriores) return@LazyColumn
+        } else {
+            item {
+                Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF0C251F)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("TU ACTIVIDAD", color = Lima, style = MaterialTheme.typography.labelMedium)
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text(s.pedidos.size.toString(), color = Color.White, style = MaterialTheme.typography.displayMedium)
+                            Text(if (s.pedidos.size == 1) "pedido registrado" else "pedidos registrados", color = Color(0xFFD9E5D9), modifier = Modifier.padding(bottom = 7.dp))
+                        }
+                        HorizontalDivider(color = Color(0xFF416257))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            Column(Modifier.weight(1f)) { Text(activos.toString(), color = Lima, style = MaterialTheme.typography.headlineMedium); Text("Confirmados", color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                            Column(Modifier.weight(1f)) { Text(cancelados.toString(), color = Color.White, style = MaterialTheme.typography.headlineMedium); Text("Cancelados", color = Color(0xFFD9E5D9), style = MaterialTheme.typography.bodySmall) }
+                        }
                     }
                 }
             }
         }
-        Surface(color = Bosque, shape = forma) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Total estimado · MXN", color = Color(0xFFD9E4DA))
-                Text(moneda(total(s.productos,s.carrito)), style = MaterialTheme.typography.headlineLarge, color = Color.White)
-                Text("El servidor verifica el precio y las existencias al confirmar.", color = Color(0xFFD9E4DA), style = MaterialTheme.typography.bodySmall)
-                Accion(if (s.pendiente) "Reintentar confirmación" else "Confirmar pedido", { confirmar = true }, !s.busy && s.carrito.isNotEmpty())
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("Todos", "Confirmados", "Cancelados")) { opcion ->
+                    FilterChip(selected = filtro == opcion, onClick = { filtro = opcion }, label = { Text(opcion) })
+                }
             }
         }
-        TextButton(onClick = historial, enabled = !s.busy, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Consultar mis pedidos") }
-    }
-    if (confirmar) AlertDialog(onDismissRequest = { confirmar = false }, title = { Text("Confirmar pedido") }, text = { Text("Se registrará tu pedido y se actualizarán las existencias. El servidor calculará el total definitivo.") }, confirmButton = { TextButton(onClick = { confirmar = false; vm.confirmar() }) { Text("Confirmar") } }, dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Volver") } })
-}
-
-@Composable
-private fun EstadoPedido(p: PedidoDto) {
-    Surface(color = if (p.estado == "CONFIRMADO") VerdeSuave else Color(0xFFF0ECE8), shape = RoundedCornerShape(8.dp)) {
-        Text(p.estado.lowercase().replaceFirstChar { it.uppercase() }, color = if (p.estado == "CONFIRMADO") Bosque else TextoSecundario, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-@Composable
-private fun Historial(s: AbastoState, vm: AbastoViewModel, abrir: (Int) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Mis pedidos", style = MaterialTheme.typography.headlineMedium, color = Bosque, modifier = Modifier.weight(1f))
-            TextButton(onClick = vm::historial, enabled = !s.busy) { Text("Actualizar") }
-        }
-        Text("Consulta y administra tus pedidos registrados.", color = TextoSecundario)
-        if (s.pedidos.isEmpty() && !s.busy) Text("No hay pedidos para mostrar.", color = TextoSecundario)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(s.pedidos, key = { it.id }) { p ->
-                Card(onClick = { abrir(p.id) }, enabled = !s.busy, shape = forma, colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Pedido #${p.id}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            EstadoPedido(p)
-                        }
-                        Text(p.fecha?.take(10).orEmpty(), color = TextoSecundario)
-                        Text("${p.articulos.sumOf { it.cantidad }} unidades", color = TextoSecundario)
-                        Text(moneda(p.total), style = MaterialTheme.typography.titleLarge, color = Bosque)
-                        Text("Ver detalle", color = Bosque, fontWeight = FontWeight.SemiBold)
+        if (visibles.isEmpty()) item {
+            Surface(color = Color.White, shape = forma, border = BorderStroke(1.dp, Color(0xFFE0E2D8))) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    Box(Modifier.size(72.dp).clip(CircleShape).background(VerdeSuave), contentAlignment = Alignment.Center) {
+                        LineIcon("pedidos", Bosque, Modifier.size(34.dp))
+                    }
+                    val filtrado = filtro != "Todos"
+                    Text(
+                        if (filtrado) "Sin resultados en este filtro" else "Tu historial empieza aquí",
+                        style = MaterialTheme.typography.titleLarge, color = Bosque,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Text(
+                        if (filtrado) "Prueba con todos los estados." else "Tus pedidos aparecerán aquí cuando los confirmes.",
+                        color = TextoSecundario, style = MaterialTheme.typography.bodyMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Accion(
+                        if (filtrado) "Ver todos" else "Explorar catálogo",
+                        { if (filtrado) filtro = "Todos" else catalogo() }, enabled = !s.busy
+                    )
+                }
+            }
+        } else items(visibles, key = { it.id }) { p ->
+            Card(onClick = { abrir(p.id) }, enabled = !s.busy, shape = forma, colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, Color(0xFFE0E2D8))) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(VerdeSuave), contentAlignment = Alignment.Center) { LineIcon("pedidos", Bosque) }
+                        Column(Modifier.weight(1f)) { Text("Pedido #${p.id}", style = MaterialTheme.typography.titleMedium, color = Bosque); Text(fechaComercial(p.fecha), color = TextoSecundario, style = MaterialTheme.typography.bodySmall) }
+                        EstadoPedido(p)
+                    }
+                    HorizontalDivider(color = Color(0xFFE0E2D8))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(quantityLabel(p.articulos.size, p.articulos.sumOf { it.cantidad }), color = TextoSecundario, style = MaterialTheme.typography.bodySmall); Text("Ver detalle →", color = Bosque, style = MaterialTheme.typography.labelLarge) }
+                        Text(moneda(p.total), style = MaterialTheme.typography.headlineSmall, color = Bosque)
                     }
                 }
             }
@@ -423,7 +360,7 @@ private fun DetallePedido(s: AbastoState, id: Int, vm: AbastoViewModel) {
             Text("Pedido #$id", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f), color = Bosque)
             EstadoPedido(pedido)
         }
-        Text(pedido.fecha?.take(10).orEmpty(), color = TextoSecundario)
+        Text(fechaComercial(pedido.fecha), color = TextoSecundario)
         Text(if (edicion == null) "Artículos del pedido" else "Edita las cantidades o agrega productos", style = MaterialTheme.typography.titleMedium)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (edicion == null) {
@@ -451,7 +388,12 @@ private fun DetallePedido(s: AbastoState, id: Int, vm: AbastoViewModel) {
                 }
             }
         }
-        Text("${if (edicion == null) "Total registrado" else "Total anterior"}: ${moneda(pedido.total)} MXN", style = MaterialTheme.typography.titleLarge, color = Bosque)
+        Surface(shape = forma, color = Color(0xFF0C251F)) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (edicion == null) "Total registrado" else "Total anterior", color = Color(0xFFD9E5D9), modifier = Modifier.weight(1f))
+                Text(moneda(pedido.total), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            }
+        }
         if (edicion != null) {
             Accion("Guardar cambios", vm::modificar, !s.busy && edicion.isNotEmpty())
             OutlinedButton(onClick = vm::descartarEdicion, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("Descartar cambios") }
@@ -464,18 +406,60 @@ private fun DetallePedido(s: AbastoState, id: Int, vm: AbastoViewModel) {
 }
 
 @Composable
-private fun Cuenta(s: AbastoState, vm: AbastoViewModel) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Mi cuenta", style = MaterialTheme.typography.headlineLarge, color = Bosque)
-        Surface(shape = forma, color = Color.White) {
-            Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LineIcon("cuenta", Bosque, Modifier.size(42.dp))
-                Column(Modifier.weight(1f)) { Text("Cliente registrado", fontWeight = FontWeight.SemiBold); Text(s.correo.orEmpty(), color = TextoSecundario) }
+private fun Cuenta(s: AbastoState, vm: AbastoViewModel, navegar: (String) -> Unit) {
+    var salir by remember { mutableStateOf(false) }
+    val inicial = s.correo.orEmpty().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item {
+            Text("ESPACIO DE TRABAJO", color = Color(0xFF306749), style = MaterialTheme.typography.labelMedium)
+            Text("Mi cuenta", style = MaterialTheme.typography.headlineLarge, color = Bosque)
+        }
+        item {
+            Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF0C251F)) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(58.dp).clip(RoundedCornerShape(18.dp)).background(Lima), contentAlignment = Alignment.Center) { Text(inicial, color = Bosque, style = MaterialTheme.typography.headlineMedium) }
+                        Column(Modifier.weight(1f)) {
+                            Text("Cliente registrado", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                            Text(s.correo.orEmpty(), color = Color(0xFFD9E5D9), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF416257))
+                    Text("CUENTA COMERCIAL B2B", color = Lima, style = MaterialTheme.typography.labelMedium)
+                    Text("Tu espacio de abastecimiento", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
-        Text("AbastoConecta · Plataforma de preventa B2B", color = TextoSecundario)
-        Text("Entorno local de demostración", color = TextoSecundario)
-        if (s.pendiente) Text("Resuelve la confirmación pendiente en el carrito antes de cerrar sesión.", color = MaterialTheme.colorScheme.error)
-        Accion("Cerrar sesión", vm::logout, !s.busy && !s.pendiente)
+        item {
+            Text("Accesos rápidos", style = MaterialTheme.typography.titleLarge, color = Bosque)
+            Spacer(Modifier.height(9.dp))
+            Surface(shape = forma, color = Color.White, border = BorderStroke(1.dp, Color(0xFFE0E2D8))) {
+                Column {
+                    CuentaAcceso("pedidos", "Mis pedidos", "Consulta tu historial", !s.busy) { navegar("pedidos") }
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = Color(0xFFE0E2D8))
+                    CuentaAcceso("carrito", "Mi carrito", "${s.carrito.values.sum()} unidades en el carrito", !s.busy) { navegar("carrito") }
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = Color(0xFFE0E2D8))
+                    CuentaAcceso("catalogo", "Catálogo", "Explora los productos disponibles", !s.busy) { navegar("catalogo") }
+                }
+            }
+        }
+        item {
+            Text("Sesión", style = MaterialTheme.typography.titleLarge, color = Bosque)
+            Spacer(Modifier.height(9.dp))
+            if (s.pendiente) Text("Resuelve la confirmación pendiente en el carrito antes de cerrar sesión.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { salir = true }, enabled = !s.busy && !s.pendiente, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp)) { Text("Cerrar sesión", color = if (!s.busy && !s.pendiente) MaterialTheme.colorScheme.error else TextoSecundario) }
+            Spacer(Modifier.height(12.dp))
+            Text("AbastoConecta · Entorno de demostración", color = TextoSecundario, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (salir) AlertDialog(onDismissRequest = { salir = false }, title = { Text("¿Cerrar sesión?") }, text = { Text("Se cerrará tu sesión y se limpiará el carrito de esta sesión.") }, confirmButton = { TextButton(onClick = { salir = false; vm.logout() }, enabled = !s.busy && !s.pendiente) { Text("Cerrar sesión", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton(onClick = { salir = false }) { Text("Continuar aquí") } })
+}
+
+@Composable
+private fun CuentaAcceso(icono: String, titulo: String, detalle: String, habilitado: Boolean, accion: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = habilitado, onClick = accion).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(VerdeSuave), contentAlignment = Alignment.Center) { LineIcon(icono, Bosque) }
+        Column(Modifier.weight(1f)) { Text(titulo, color = Bosque, style = MaterialTheme.typography.titleMedium); Text(detalle, color = TextoSecundario, style = MaterialTheme.typography.bodySmall) }
+        Text("›", color = Bosque, style = MaterialTheme.typography.headlineMedium)
     }
 }

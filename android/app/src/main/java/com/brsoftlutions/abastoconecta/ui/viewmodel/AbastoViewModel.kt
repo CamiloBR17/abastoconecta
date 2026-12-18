@@ -14,6 +14,8 @@ import retrofit2.HttpException
 import com.google.gson.JsonParser
 import java.io.IOException
 
+enum class CargaHistorial { INICIAL, ACTUALIZANDO, LISTO, ERROR }
+
 data class AbastoState(
     val correo: String? = null,
     val categorias: List<CategoriaDto> = emptyList(),
@@ -26,7 +28,9 @@ data class AbastoState(
     val busy: Boolean = false,
     val pendiente: Boolean = false,
     val mensaje: String? = null,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val cargaHistorial: CargaHistorial = CargaHistorial.INICIAL,
+    val avisoHistorial: String? = null
 )
 
 class AbastoViewModel : ViewModel() {
@@ -137,7 +141,32 @@ class AbastoViewModel : ViewModel() {
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { informar("$mensaje Actualiza el catálogo para consultar las existencias.") }
     }
-    fun historial() = ejecutar { val pedidos = repo.pedidos(); _state.update { it.copy(pedidos = pedidos) } }
+    // Sólo una lectura completa de la API permite afirmar que hay cero pedidos.
+    // Conservamos la lista anterior si falla la actualización de esta sesión.
+    fun historial() = ejecutar {
+        _state.update { it.copy(cargaHistorial = CargaHistorial.ACTUALIZANDO, avisoHistorial = null) }
+        try {
+            val pedidos = repo.pedidos()
+            _state.update {
+                it.copy(
+                    pedidos = pedidos, cargaHistorial = CargaHistorial.LISTO,
+                    avisoHistorial = null, error = false
+                )
+            }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(cargaHistorial = CargaHistorial.INICIAL) }
+            throw e
+        } catch (e: Exception) {
+            // La ruta común gestiona el vencimiento de la sesión y su limpieza.
+            if (e is HttpException && e.code() == 401) throw e
+            val aviso = if (e is IOException) {
+                "Revisa tu conexión y vuelve a intentarlo."
+            } else {
+                describir(e)
+            }
+            _state.update { it.copy(cargaHistorial = CargaHistorial.ERROR, avisoHistorial = aviso) }
+        }
+    }
     fun pedido(id: Int) = ejecutar {
         val pedido = repo.pedido(id)
         _state.update { it.copy(detallePedido = pedido, edicion = null) }
