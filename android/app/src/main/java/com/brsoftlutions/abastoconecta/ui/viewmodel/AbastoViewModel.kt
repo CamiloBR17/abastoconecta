@@ -14,19 +14,24 @@ import retrofit2.HttpException
 import com.google.gson.JsonParser
 import java.io.IOException
 
+enum class CargaHistorial { INICIAL, ACTUALIZANDO, LISTO, ERROR }
+
 data class AbastoState(
     val correo: String? = null,
     val categorias: List<CategoriaDto> = emptyList(),
     val productos: List<ProductoDto> = emptyList(),
     val detalleProducto: ProductoDto? = null,
     val carrito: Map<Int, Int> = emptyMap(),
+    val favoritos: Set<Int> = emptySet(),
     val pedidos: List<PedidoDto> = emptyList(),
     val detallePedido: PedidoDto? = null,
     val edicion: Map<Int, Int>? = null,
     val busy: Boolean = false,
     val pendiente: Boolean = false,
     val mensaje: String? = null,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val cargaHistorial: CargaHistorial = CargaHistorial.INICIAL,
+    val avisoHistorial: String? = null
 )
 
 class AbastoViewModel : ViewModel() {
@@ -111,6 +116,27 @@ class AbastoViewModel : ViewModel() {
         }
         _state.update { it.copy(carrito = if (nueva == 0) it.carrito - id else it.carrito + (id to nueva)) }
     }
+    fun alternarFavorito(id: Int) {
+        _state.update { s -> s.copy(favoritos = if (id in s.favoritos) s.favoritos - id else s.favoritos + id) }
+    }
+    fun recomprar(pedido: PedidoDto) {
+        if (_state.value.busy || _state.value.pendiente) return
+        ejecutar {
+            cargarCatalogo()
+            val s = _state.value
+            val nuevo = s.carrito.toMutableMap()
+            var omitidos = 0
+            for (a in pedido.articulos) {
+                val p = s.productos.firstOrNull { it.id == a.productoId }
+                val actual = nuevo[a.productoId] ?: 0
+                if (p == null || actual + a.cantidad > minOf(p.stock, 10000) || (actual == 0 && nuevo.size >= 50)) {
+                    omitidos++
+                } else nuevo[a.productoId] = actual + a.cantidad
+            }
+            _state.update { it.copy(carrito = nuevo) }
+            informar(if (omitidos == 0) "Artículos agregados. Revisa tu carrito." else "Revisa tu carrito: $omitidos artículos omitidos por disponibilidad o límites.")
+        }
+    }
     fun confirmar() {
         val lineas = _state.value.carrito.toMap()
         if (lineas.isEmpty()) return
@@ -137,7 +163,32 @@ class AbastoViewModel : ViewModel() {
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { informar("$mensaje Actualiza el catálogo para consultar las existencias.") }
     }
-    fun historial() = ejecutar { val pedidos = repo.pedidos(); _state.update { it.copy(pedidos = pedidos) } }
+    // Sólo una lectura completa de la API permite afirmar que hay cero pedidos.
+    // Conservamos la lista anterior si falla la actualización de esta sesión.
+    fun historial() = ejecutar {
+        _state.update { it.copy(cargaHistorial = CargaHistorial.ACTUALIZANDO, avisoHistorial = null) }
+        try {
+            val pedidos = repo.pedidos()
+            _state.update {
+                it.copy(
+                    pedidos = pedidos, cargaHistorial = CargaHistorial.LISTO,
+                    avisoHistorial = null, error = false
+                )
+            }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(cargaHistorial = CargaHistorial.INICIAL) }
+            throw e
+        } catch (e: Exception) {
+            // La ruta común gestiona el vencimiento de la sesión y su limpieza.
+            if (e is HttpException && e.code() == 401) throw e
+            val aviso = if (e is IOException) {
+                "Revisa tu conexión y vuelve a intentarlo."
+            } else {
+                describir(e)
+            }
+            _state.update { it.copy(cargaHistorial = CargaHistorial.ERROR, avisoHistorial = aviso) }
+        }
+    }
     fun pedido(id: Int) = ejecutar {
         val pedido = repo.pedido(id)
         _state.update { it.copy(detallePedido = pedido, edicion = null) }

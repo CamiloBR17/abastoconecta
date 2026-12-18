@@ -107,3 +107,6 @@ Desarrollo individual e incremental, priorizando contrato REST y persistencia, a
 ## Limitaciones
 
 Las ilustraciones de Marca Demo son imágenes generadas con IA, no fotografías reales. Las marcas y las cantidades restantes son datos de demostración; no implican relación comercial. No hay pasarela de pagos, servicio externo obligatorio, caché distribuida ni migraciones versionadas. Se requiere HTTPS, pruebas de concurrencia, gestión de secretos y observabilidad para un entorno productivo.
+
+## Incremento V2.06 (pendiente de validación local)
+Favoritos durante la sesión, recompra que agrega artículos disponibles al carrito sin confirmar automáticamente, revisión detallada antes de confirmar y cálculo del total por identificador de producto. Ejecutar las pruebas Android y backend antes de publicar.

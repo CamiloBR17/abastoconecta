@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AbastoConecta.Launch" parent="Theme.AbastoConecta">
+        <item name="android:statusBarColor">@color/abasto_launch_background</item>
+        <item name="android:navigationBarColor">@color/abasto_launch_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">@drawable/abasto_start_window</item>
+    </style>
+</resources>
