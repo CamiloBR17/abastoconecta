@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -44,6 +45,7 @@ import coil.compose.AsyncImage
 import com.brsoftlutions.abastoconecta.data.remote.*
 import com.brsoftlutions.abastoconecta.ui.theme.*
 import com.brsoftlutions.abastoconecta.ui.viewmodel.*
+import java.text.Normalizer
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.util.Locale
@@ -225,7 +227,19 @@ private fun Foto(p: ProductoDto, modifier: Modifier) {
 private fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int) -> Unit) {
     var buscar by rememberSaveable { mutableStateOf("") }
     var categoria by rememberSaveable { mutableStateOf<Int?>(null) }
-    val filtrados = s.productos.filter { (categoria == null || it.categoriaId == categoria) && (buscar.isBlank() || "${it.nombre} ${it.marca} ${it.presentacion}".contains(buscar.trim(), true)) }
+    val consulta = buscar.trim()
+    val gridState = rememberLazyGridState()
+    val normalizar: (String) -> String = { texto ->
+        Normalizer.normalize(texto, Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
+    }
+    val filtrados = s.productos.filter { p ->
+        (categoria == null || p.categoriaId == categoria) &&
+            normalizar("${p.nombre} ${p.marca} ${p.presentacion}").contains(normalizar(consulta))
+    }
+    LaunchedEffect(consulta, categoria) {
+        if (filtrados.isNotEmpty()) gridState.scrollToItem(0)
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(color = Bosque, shape = RoundedCornerShape(20.dp)) {
@@ -238,18 +252,41 @@ private fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int) -> Unit) 
                     LineIcon("caja", Lima, Modifier.size(48.dp))
                 }
             }
-            OutlinedTextField(value = buscar, onValueChange = { buscar = it }, label = { Text("Buscar productos") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(
+                value = buscar,
+                onValueChange = { buscar = it; if (it.isNotBlank()) categoria = null },
+                label = { Text("Buscar en todo el catálogo") },
+                trailingIcon = { if (buscar.isNotEmpty()) TextButton(onClick = { buscar = "" }) { Text("Borrar") } },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)
+            )
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            item { FilterChip(selected = categoria == null, onClick = { categoria = null }, label = { Text("Todos") }) }
-            items(s.categorias, key = { it.id }) { c -> FilterChip(selected = categoria == c.id, onClick = { categoria = c.id }, label = { Text(c.nombre) }) }
+            item { FilterChip(selected = categoria == null, onClick = { categoria = null; buscar = "" }, label = { Text("Todos") }) }
+            items(s.categorias, key = { it.id }) { c -> FilterChip(selected = categoria == c.id, onClick = { categoria = c.id; buscar = "" }, label = { Text(c.nombre) }) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Catálogo", style = MaterialTheme.typography.titleLarge, color = Bosque, modifier = Modifier.weight(1f))
             Text("${filtrados.size} productos", color = TextoSecundario, style = MaterialTheme.typography.bodyMedium)
         }
-        if (filtrados.isEmpty() && !s.busy) Text("No hay productos para mostrar. Prueba otra búsqueda o actualiza el catálogo.", Modifier.padding(16.dp), color = TextoSecundario)
-        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (filtrados.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                if (s.busy) {
+                    CircularProgressIndicator()
+                    Text("Cargando productos…", color = TextoSecundario)
+                } else {
+                    Text(if (s.error && s.productos.isEmpty()) "No pudimos cargar el catálogo" else "No encontramos productos", style = MaterialTheme.typography.titleLarge, color = Bosque)
+                    Text("Prueba otra búsqueda o vuelve a consultar el catálogo.", color = TextoSecundario)
+                    if (consulta.isNotEmpty() || categoria != null) {
+                        TextButton(onClick = { buscar = ""; categoria = null }) { Text("Ver todos los productos") }
+                    } else {
+                        TextButton(onClick = vm::catalogo) { Text("Actualizar catálogo") }
+                    }
+                }
+            }
+        } else
+        LazyVerticalGrid(columns = GridCells.Fixed(2), state = gridState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(filtrados, key = { it.id }) { p ->
                 Card(shape = forma, colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
