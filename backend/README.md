@@ -1,134 +1,165 @@
-# AbastoConecta — prototipo inicial del backend
+# Backend y arranque reproducible
 
-Este proyecto es un **primer avance ejecutable del servidor** que acompañará las etapas 2 y 3 del Proyecto integrador. Incluye la API de catálogo y pedidos, persistencia, control de acceso, cálculos del lado del servidor, cancelación lógica y pruebas. **Todavía no incluye la aplicación Android**, que debe desarrollarse e integrarse antes de la presentación.
+Esta guía corresponde al prototipo funcional integrado el 18 de diciembre de 2026. El backend se ejecuta en Windows PowerShell, con Python 3.12.10 y PostgreSQL. Las pruebas automatizadas usan SQLite aislada.
 
-## 1. Abrir en VS Code (Windows PowerShell)
+## 1. Requisitos
 
-Descomprime el ZIP, abre la carpeta `AbastoConecta_Backend` en Visual Studio Code y abre **Terminal > Nuevo terminal**.
+- Git y acceso al repositorio.
+- Python 3.12 (versión probada: 3.12.10).
+- PostgreSQL en ejecución local (versión usada en laboratorio: 19.0).
+- Android Studio, SDK 37 para compilar, emulador y JDK de JetBrains 25, según la configuración de Gradle del repositorio. Gradle Wrapper 9.6.0; Android Gradle Plugin 9.5.3. El emulador probado usa API 36.1; minSdk de la aplicación: 26.
+- Conexión a Internet para descargar dependencias en la primera instalación.
+
+Los comandos siguientes son para una **instalación nueva de demostración**. Si la base, el rol y el entorno virtual ya existen, no repetir su creación ni sobrescribir las credenciales.
+
+## 2. Clonar e instalar dependencias
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+git clone https://github.com/CamiloBR17/abastoconecta.git
+Set-Location .\abastoconecta\backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock-windows.txt
 ```
 
-Si no permite activar, puedes ejecutar `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` en esa terminal y volver a activar. Instala Python 3.11 o posterior si tu equipo no lo tiene.
+El fichero de bloqueo conserva las versiones del laboratorio. requirements.txt declara intervalos de compatibilidad. No actualizar dependencias de una instalación que ya funciona antes de la demostración.
 
-## 2. Usar base de datos local SQLite para la primera ejecución
+## 3. Preparar PostgreSQL (solo en una instalación nueva)
 
-Para comenzar no hace falta PostgreSQL: el backend utiliza `abastoconecta.db` **solo como base de datos de demostración local**. El diseño final de la etapa 2 sigue proponiendo PostgreSQL y puede conectarse cuando esté instalado con `DATABASE_URL=postgresql+psycopg://...`.
-
-Inicializar datos ficticios:
+Conectar al servidor con el rol administrador mediante psql. Si psql no está en PATH, utilizar la ruta completa de su instalación.
 
 ```powershell
-python -m app.seed
+psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -W
 ```
 
-Se crean dos cuentas ficticias:
-- `ana@ejemplo.test` / `Demo12345!`
-- `luis@ejemplo.test` / `Demo12345!`
+En el intérprete psql, crear una cuenta limitada y una base de prueba:
 
-**No uses esas cuentas o la clave de desarrollo en un servidor público.** Para pruebas locales sirve; antes de publicar cambia credenciales y establece una variable de entorno `ABASTOCONECTA_SECRET_KEY` larga y aleatoria.
-
-## 3. Iniciar servidor
-
-```powershell
-python -m uvicorn app.main:app --reload
+```sql
+CREATE ROLE abastoconecta_app WITH LOGIN NOSUPERUSER NOCREATEDB
+    NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+\password abastoconecta_app
+CREATE DATABASE abastoconecta OWNER abastoconecta_app ENCODING 'UTF8';
+\q
 ```
 
-Abre:
-- `http://127.0.0.1:8000/docs` — pruebas interactivas.
-- `http://127.0.0.1:8000/health` — prueba del estado.
-- `http://127.0.0.1:8000/openapi.json` — contrato OpenAPI.
+La orden de psql pide introducir la contraseña sin mostrarla. No usar la cuenta postgres en el servidor de aplicación.
 
-## 4. Prueba manual esencial en `/docs`
+## 4. Configurar variables de entorno
 
-1. Ejecuta `POST /api/v1/auth/login` con `{"correo":"ana@ejemplo.test","contrasena":"Demo12345!"}`.
-2. Copia `access_token` y usa el botón **Authorize** de Swagger para establecer el token de tipo Bearer.
-3. Consulta `GET /api/v1/categorias` y `GET /api/v1/productos`.
-4. Ejecuta `POST /api/v1/pedidos`. Introduce en el encabezado `Idempotency-Key` el texto `pedido-demo-0001` y en el cuerpo `{"articulos":[{"producto_id":1,"cantidad":2}]}`.
-5. Debe mostrar HTTP 201, total calculado por el servidor y estado `CONFIRMADO`.
-6. Vuelve a consultar el producto 1 para ver que disminuyó su stock.
-7. Ejecuta `GET /api/v1/pedidos/{id}` con el identificador devuelto.
-8. Ejecuta `PATCH /api/v1/pedidos/{id}` con una cantidad menor para verificar el ajuste.
-9. Ejecuta `DELETE /api/v1/pedidos/{id}` para cancelar lógicamente y restituir existencias.
-10. Prueba un pedido con cantidad cero: obtendrás 422; prueba exceder existencias: 409.
-
-> En Swagger UI, el token se proporciona mediante **Authorize** (seguridad HTTP Bearer). Esta es una demostración local con datos ficticios.
-
-## 5. Pruebas automatizadas
-
-Con el servidor apagado o encendido, desde la misma carpeta:
+Desde backend, en la misma terminal que se usará para inicializar y arrancar:
 
 ```powershell
-python -m pytest -q
+$segura = Read-Host "Contrasena PostgreSQL de abastoconecta_app" -AsSecureString
+$clara = [System.Net.NetworkCredential]::new("", $segura).Password
+$codificada = [System.Uri]::EscapeDataString($clara)
+$env:DATABASE_URL = "postgresql+psycopg://abastoconecta_app:$codificada@127.0.0.1:5432/abastoconecta"
+Remove-Variable segura, clara, codificada
+
+$env:ABASTOCONECTA_SECRET_KEY = (
+    .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+)
 ```
 
-Las pruebas crean una base de datos temporal y verifican consultas, autenticación, transacciones, idempotencia, modificación, cancelación, validación y autorización. No modifican los datos del ejemplo `abastoconecta.db`.
+No mostrar la URL de conexión completa, la contraseña ni el secreto. La configuración se mantiene en el proceso actual. Al cerrar la terminal debe restablecerse. Cambiar el secreto JWT invalida los tokens emitidos con el anterior; volver a iniciar sesión en Android.
 
-## 6. ¿Cómo se conectará Android?
+El código usa os.getenv; el simple hecho de crear backend/.env no exporta las variables para los scripts Python. Si se utiliza un .env privado para Uvicorn, cargarlo explícitamente con --env-file .env. El ejemplo .env.example no contiene un secreto real. Nunca publicar .env.
 
-En Android Studio se creará un proyecto Kotlin / Jetpack Compose con pantallas de inicio de sesión, catálogo, detalle, carrito y pedidos. La capa de repositorio consumirá `http://10.0.2.2:8000` **solo cuando se use el emulador Android con FastAPI ejecutándose en la misma computadora**. En un teléfono físico se usará la IP local de la computadora y se configurará el firewall/red; para cualquier despliegue fuera del laboratorio debe configurarse HTTPS y no dejar tráfico HTTP sin cifrar.
-
-## 7. Limitaciones conocidas y trabajo pendiente
-
-- La app Android **no está incluida** en este avance.
-- La versión inicial crea tablas con `create_all`; faltan migraciones, administración de usuarios, política de recuperación de contraseña y auditoría completa.
-- No se ha validado aún el comportamiento sobre PostgreSQL ni se han ejecutado pruebas reales de carga o concurrencia en servidor remoto.
-- Los endpoints son un prototipo académico, no un sistema listo para producción; el servidor HTTP local no debe exponerse a Internet.
-- La lógica de creación usa transacciones y actualización condicional de inventario. Debe complementarse con pruebas concurrentes reales en PostgreSQL.
-
-## Relación con los seis requerimientos
-
-| Requisito | Situación |
-|---|---|
-| RF-01 Catálogo por categoría | Backend implementado |
-| RF-02 Detalle de producto | Backend implementado |
-| RF-03 Carrito Android | Pendiente de cliente móvil |
-| RF-04 Confirmar pedido | Backend implementado |
-| RF-05 Modificar/cancelar | Backend implementado |
-| RF-06 Control de acceso a pedidos | Backend implementado, requiere pruebas de seguridad adicionales |
-
-Este archivo es material de estudio y base de implementación. La **entrega documental de la Actividad 7** se encuentra por separado en `A7_JCBR.pdf`.
-
-## Actualización etapa 3 — versión 0.2.0 (13 de diciembre de 2026)
-
-Esta versión conserva el backend anterior, incorpora el listado de pedidos del cliente, una consulta con bloqueo de fila para las modificaciones en PostgreSQL (aún no probada en ese motor), dos pruebas adicionales y un cliente de pruebas independiente. Las ocho pruebas automatizadas pasaron con Python 3.13.5 y SQLite. El archivo `evidencias/http.json` registra 13 solicitudes HTTP efectivamente ejecutadas contra Uvicorn, en una red local virtual de un único equipo. No son pruebas entre dos dispositivos físicos ni capturas de Postman. Los datos son ficticios. El campo imagen_url sigue vacío y la app Android está pendiente.
-
-### Arranque reproducible en PowerShell, sin activar el entorno
+Verificar conexión sin revelar valores sensibles:
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+@'
+from sqlalchemy import text
+from app.database import engine
+assert engine.dialect.name == "postgresql"
+with engine.connect() as conn:
+    print(conn.execute(text("SELECT current_database(), current_user")).one())
+engine.dispose()
+'@ | .\.venv\Scripts\python.exe -
+```
+
+Resultado esperado: ('abastoconecta', 'abastoconecta_app').
+
+## 5. Inicializar catálogo y referencias multimedia
+
+En una base de datos nueva, ejecutar exactamente en este orden:
+
+```powershell
 .\.venv\Scripts\python.exe -m app.seed
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe .\ampliar_catalogo.py
+.\.venv\Scripts\python.exe .\ampliar_catalogo.py --aplicar
+.\.venv\Scripts\python.exe .\gestionar_fotografias.py --simular
+.\.venv\Scripts\python.exe .\gestionar_fotografias.py --aplicar
+```
+
+El primer comando crea tablas y dos usuarios de demostración, cuatro categorías y cuatro productos base. La ampliación requiere PostgreSQL, la base abastoconecta y el usuario abastoconecta_app. La simulación comprueba la estructura y revierte los cambios de datos. La aplicación registra seis categorías con cinco productos cada una. Los importadores preservan el inventario existente y no reinician los pedidos. Para la demo completa, no omitir la importación de imágenes, aunque los PNG ya estén en Git.
+
+El importador verifica el manifiesto, formato y tamaño de las imágenes, y registra rutas relativas con nombres SHA-256. Las cuatro ilustraciones se incluyen con sus créditos; 26 entradas siguen sin imagen. Si los datos iniciales no coinciden con lo esperado, detenerse; no borrar una base existente para corregirlo.
+
+## 6. Iniciar FastAPI
+
+```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-En una segunda terminal de la misma carpeta:
+Mantener la terminal abierta. Ctrl+C detiene el proceso.
+
+En otra terminal:
 
 ```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/health"
+$productos = Invoke-RestMethod "http://127.0.0.1:8000/api/v1/productos?limite=100&offset=0"
+$categorias = Invoke-RestMethod "http://127.0.0.1:8000/api/v1/categorias"
+$productos.Count
+$categorias.Count
+($productos | Where-Object { $_.imagen_url }).Count
+```
+
+Resultado esperado de la demo completa: 30 productos, seis categorías y cuatro referencias multimedia. /health verifica que el servidor responde; no ejecuta una consulta a la base.
+
+Swagger UI: http://127.0.0.1:8000/docs. Panel de pruebas: http://127.0.0.1:8000/pruebas.
+
+## 7. Ejecutar Android
+
+1. En Android Studio, abrir la carpeta android del repositorio.
+2. Configurar un SDK con plataforma 37 y Gradle JDK compatible con el criterio JetBrains 25. El JDK de Android Studio usado en el laboratorio era el jbr incluido.
+3. Sincronizar Gradle. El Wrapper fija Gradle 9.6.0.
+4. Abrir Device Manager y crear o iniciar un emulador (API 26 o posterior; probado con 36.1).
+5. Elegir configuración app y variante debug. Ejecutar con Run.
+6. Iniciar sesión como ana@ejemplo.test, contraseña Demo12345!.
+7. Comprobar catálogo, carrito y pedidos.
+
+El cliente apunta a http://10.0.2.2:8000/. Es una dirección especial del emulador para acceder al host Windows. No usar 127.0.0.1 dentro del emulador para acceder a Uvicorn. La excepción de HTTP sin cifrar está restringida a 10.0.2.2 en debug. La configuración principal prohíbe HTTP sin cifrar; para release se requiere configurar un servidor HTTPS real. No se necesita exponer el puerto al exterior.
+
+Opcional: desde android, si JAVA_HOME ya apunta al JDK completo de JetBrains 25:
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+## 8. Pruebas
+
+En una terminal **separada**, desde backend, utilizar SQLite de memoria para el motor de arranque de la aplicación y las bases temporales de las fixtures de pytest:
+
+```powershell
+$env:DATABASE_URL = "sqlite:///:memory:"
+$env:ABASTOCONECTA_SECRET_KEY = (
+    .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+)
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Resultado registrado: 8 passed, 1 warning. No usar las variables de esta terminal para levantar el servidor PostgreSQL posteriormente.
+
+En otra terminal, con Uvicorn activo y datos ficticios:
+
+```powershell
+$env:ABASTO_URL = "http://127.0.0.1:8000"
 .\.venv\Scripts\python.exe probar_http.py
 ```
 
-El script usa una clave nueva por ejecución, obtiene el ID del pedido de la respuesta y verifica el resultado. Ejecutar únicamente con datos ficticios de prueba. No se incluye una base de datos preexistente en el ZIP. El panel auxiliar `/pruebas` permite enviar solicitudes desde el navegador sin depender de una CDN; está incluido como ayuda y no se verificó su interfaz gráfica en el entorno de laboratorio. Los registros previos se conservan en `evidencias/`; `probar_http.py` actualiza `http.json` al reproducir las pruebas. Para guardar la salida nueva:
+El script comprueba 13 solicitudes HTTP, utiliza una clave única y deja un pedido cancelado; restituye inventario al finalizar exitosamente. Requiere al menos dos unidades del producto base 1 y su precio de demostración de 189.90. Si hay un fallo intermedio, revisar el estado del pedido e inventario antes de repetir. No ejecutar contra datos de producción. El registro se genera localmente en evidencias/http.json.
 
-```powershell
-.\.venv\Scripts\python.exe probar_http.py | Tee-Object -FilePath evidencias\http_local.txt
-```
+## 9. Seguridad y límites
 
-### Prueba por LAN
+Las cuentas de seed son ficticias y se usan solo localmente. El servidor verifica un JWT HS256 con vigencia de dos horas y el propietario de cada pedido. No hay renovación, revocación de JWT, registro de nuevos usuarios ni autenticación multifactor. No existe un despliegue público. El piloto no requiere proveedores externos durante el uso; la pérdida de conexión se gestiona en Android.
 
-Usa solo tu red privada y datos ficticios. Detén Uvicorn y reinícialo con `--host 0.0.0.0`. Consulta `ipconfig`, identifica la IPv4 de la interfaz Wi-Fi (no la del adaptador virtual) y abre en el segundo equipo `http://IP_DE_TU_LAPTOP:8000/health` y `/pruebas`. Si Windows solicita permiso, habilita solo la red privada si es de confianza; no desactives el firewall. No abras el puerto al Internet. En una instalación real se requiere HTTPS, secreto JWT fuerte, restricciones de acceso, migraciones y pruebas de concurrencia.
-
-### Preparación para la defensa
-
-- `main.py`: explica el decorador `@app.post`, el modelo de entrada `PedidoDatos`, la función `crear_pedido` y la respuesta 201.
-- `models.py`: explica claves primarias, foráneas, relación entre Pedido y DetallePedido, y tipo Numeric.
-- `database.py`: diferencia entre motor, sesión y transacción.
-- `security.py`: diferencia entre hash de contraseña, token firmado y autorización por propietario.
-- `change_stock`: explica actualización condicional y rollback; el bloqueo de fila PostgreSQL es una mejora implementada pero todavía sin prueba de integración.
-- `DELETE`: cancelación lógica, no borrado físico; permite conservar historial y restituir existencias.
-- `probar_http.py`: diferencia entre pruebas de integración vía HTTP y pruebas TestClient.
-
-Antes de la defensa del 18 de diciembre falta verificar este código en tu laptop, configurar PostgreSQL, desarrollar el cliente Android, añadir imágenes y completar la prueba de red desde otro dispositivo. El reporte distingue estos pendientes de los resultados comprobados.
+Para detalles sobre arquitectura, operaciones, códigos HTTP, transacciones, modelo relacional y aspectos pendientes, véase [informe técnico](../docs/INFORME_TECNICO.md).
