@@ -394,6 +394,7 @@ private fun DetallePedido(s: AbastoState, id: Int, vm: AbastoViewModel) {
                 Text(moneda(pedido.total), style = MaterialTheme.typography.headlineMedium, color = Color.White)
             }
         }
+        if (edicion == null) OutlinedButton(onClick = { vm.recomprar(pedido) }, enabled = !s.busy && !s.pendiente, modifier = Modifier.fillMaxWidth()) { Text("Volver a comprar") }
         if (edicion != null) {
             Accion("Guardar cambios", vm::modificar, !s.busy && edicion.isNotEmpty())
             OutlinedButton(onClick = vm::descartarEdicion, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("Descartar cambios") }

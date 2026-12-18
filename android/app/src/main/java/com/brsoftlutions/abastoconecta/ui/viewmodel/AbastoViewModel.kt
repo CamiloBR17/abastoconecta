@@ -22,6 +22,7 @@ data class AbastoState(
     val productos: List<ProductoDto> = emptyList(),
     val detalleProducto: ProductoDto? = null,
     val carrito: Map<Int, Int> = emptyMap(),
+    val favoritos: Set<Int> = emptySet(),
     val pedidos: List<PedidoDto> = emptyList(),
     val detallePedido: PedidoDto? = null,
     val edicion: Map<Int, Int>? = null,
@@ -114,6 +115,27 @@ class AbastoViewModel : ViewModel() {
             informar("Cantidad superior a las existencias o al límite del pedido.", true); return
         }
         _state.update { it.copy(carrito = if (nueva == 0) it.carrito - id else it.carrito + (id to nueva)) }
+    }
+    fun alternarFavorito(id: Int) {
+        _state.update { s -> s.copy(favoritos = if (id in s.favoritos) s.favoritos - id else s.favoritos + id) }
+    }
+    fun recomprar(pedido: PedidoDto) {
+        if (_state.value.busy || _state.value.pendiente) return
+        ejecutar {
+            cargarCatalogo()
+            val s = _state.value
+            val nuevo = s.carrito.toMutableMap()
+            var omitidos = 0
+            for (a in pedido.articulos) {
+                val p = s.productos.firstOrNull { it.id == a.productoId }
+                val actual = nuevo[a.productoId] ?: 0
+                if (p == null || actual + a.cantidad > minOf(p.stock, 10000) || (actual == 0 && nuevo.size >= 50)) {
+                    omitidos++
+                } else nuevo[a.productoId] = actual + a.cantidad
+            }
+            _state.update { it.copy(carrito = nuevo) }
+            informar(if (omitidos == 0) "Artículos agregados. Revisa tu carrito." else "Revisa tu carrito: $omitidos artículos omitidos por disponibilidad o límites.")
+        }
     }
     fun confirmar() {
         val lineas = _state.value.carrito.toMap()

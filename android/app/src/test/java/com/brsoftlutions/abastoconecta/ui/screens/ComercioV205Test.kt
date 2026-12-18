@@ -9,6 +9,11 @@ import org.junit.Test
 class ComercioV205Test {
     private val soda = ProductoDto(32, 1, "Refresco de limón", "Sprite", "", "Botella 600 mL", "18.90", 36)
 
+    @Test fun totalPorIdentificadorSinDuplicarProductos() {
+        val s = AbastoState(productos = listOf(soda, soda), carrito = mapOf(soda.id to 3))
+        assertEquals("56.70", cartTotal(s).toPlainString())
+    }
+
     @Test fun mismasImagenesTrasRecrearLaBase() {
         val original = productArtwork.getValue(productKey(soda))
         val nuevo = soda.copy(id = 600, categoriaId = 80, marca = " SPRITE ", nombre = "REFRESCO DE LIMON")

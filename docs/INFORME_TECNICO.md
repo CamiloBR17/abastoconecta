@@ -45,7 +45,7 @@ El proyecto plantea un escenario de demostración para una distribuidora que nec
 | RF-05 Modificación y cancelación | PATCH con nueva lista de artículos; DELETE cambia estado y devuelve existencias |
 | RF-06 Control de acceso | JWT verificado y restricción por propietario; historial individual |
 
-No incluí pagos, facturación, gestión logística, alta administrativa de productos, registro de clientes, recuperación de cuenta, sincronización offline, caché distribuida ni despliegue público. Las existencias y precios son ficticios, al igual que los usuarios de prueba. Las cuatro imágenes de Marca Demo son ilustraciones generadas mediante IA; los otros 26 productos no tienen fotografía.
+No incluí pagos, facturación, gestión logística, alta administrativa de productos, registro de clientes, recuperación de cuenta, sincronización offline, caché distribuida ni despliegue público. Las existencias y precios son ficticios, al igual que los usuarios de prueba. Las cuatro imágenes de Marca Demo son ilustraciones generadas mediante IA; los otros 26 productos cuentan con recursos gráficos ilustrativos locales; no se presentan como fotografías reales.
 
 ### Metodología individual
 

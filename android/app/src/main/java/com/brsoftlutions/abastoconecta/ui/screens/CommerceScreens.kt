@@ -105,7 +105,7 @@ internal fun unitReference(price: String, pack: String): Pair<BigDecimal, String
 private fun money(v: String) = money(v.toBigDecimalOrNull() ?: BigDecimal.ZERO)
 private fun money(v: BigDecimal) = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("es-MX")).format(v)
 private fun subtotal(p: ProductoDto, qty: Int) = (p.precio.toBigDecimalOrNull() ?: BigDecimal.ZERO).multiply(BigDecimal.valueOf(qty.toLong()))
-private fun cartTotal(s: AbastoState) = s.productos.fold(BigDecimal.ZERO) { t,p -> t + subtotal(p,s.carrito[p.id] ?: 0) }
+internal fun cartTotal(s: AbastoState) = s.carrito.entries.fold(BigDecimal.ZERO) { t, (id, qty) -> t + (s.productos.firstOrNull { it.id == id }?.let { subtotal(it, qty) } ?: BigDecimal.ZERO) }
 private fun norm(v: String) = normalizedText(v)
 
 internal fun matchesSearch(p: ProductoDto, query: String): Boolean {
@@ -394,7 +394,7 @@ private fun IconGlyph(kind:String, label:String, enabled:Boolean=true) {
 private fun Modifier.semanticsDescription(label:String):Modifier = this.semantics { contentDescription = label }
 
 @Composable
-private fun ProductTile(p: ProductoDto, kind: String, qty: Int, enabled: Boolean, open: () -> Unit, add: () -> Unit, remove: () -> Unit) {
+private fun ProductTile(p: ProductoDto, kind: String, qty: Int, enabled: Boolean, open: () -> Unit, add: () -> Unit, remove: () -> Unit, favorito: Boolean, alternar: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     Surface(shape=Round,color=White,border=BorderStroke(1.dp,Line)) {
         Column(Modifier.fillMaxWidth().padding(11.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -412,6 +412,7 @@ private fun ProductTile(p: ProductoDto, kind: String, qty: Int, enabled: Boolean
                     Text(if(p.stock>0) "${p.stock} disponibles" else "Sin existencias",color=if(p.stock>0) Green else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall,maxLines=1)
                 }
             }
+            TextButton(onClick=alternar, enabled=enabled) { Text(if(favorito) "♥ Guardado" else "♡ Guardar") }
             Box(Modifier.fillMaxWidth().animateContentSize()) {
                 if(qty>0) Stepper(qty,remove,add,enabled,qty<p.stock,Modifier.fillMaxWidth())
                 else Primary(if(p.stock>0) "Agregar" else "Agotado",{haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);add()},enabled && p.stock>0,accent=true)
@@ -422,22 +423,23 @@ private fun ProductTile(p: ProductoDto, kind: String, qty: Int, enabled: Boolean
 
 @Composable
 internal fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int)->Unit, abrirCarrito: ()->Unit) {
+    var soloFavoritos by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf<Int?>(null) }
     var sort by rememberSaveable { mutableStateOf("Relevancia") }
     var menu by remember { mutableStateOf(false) }
     val grid=rememberLazyGridState()
     val query=norm(search.trim())
-    val filtered=remember(s.productos,category,query,sort) {
-        val list=s.productos.filter{ (category==null || it.categoriaId==category) && matchesSearch(it,query) }
+    val filtered=remember(s.productos,category,query,sort,soloFavoritos,s.favoritos) {
+        val list=s.productos.filter{ (category==null || it.categoriaId==category) && matchesSearch(it,query) && (!soloFavoritos || it.id in s.favoritos) }
         when(sort){"Menor precio"->list.sortedBy{it.precio.toBigDecimalOrNull() ?: BigDecimal.ZERO};"Mayor precio"->list.sortedByDescending{it.precio.toBigDecimalOrNull() ?: BigDecimal.ZERO};"Mayor stock"->list.sortedByDescending{it.stock};else->list}
     }
     val kinds=remember(s.categorias){s.categorias.associate{it.id to categoryKind(it.nombre)}}
-    val home = query.isEmpty() && category == null
+    val home = query.isEmpty() && category == null && !soloFavoritos
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     // Conservar el desplazamiento al volver de una ficha con los mismos filtros.
-    val criteria = "$category|$sort|$query"
+    val criteria = "$category|$sort|$query|$soloFavoritos"
     var lastCriteria by rememberSaveable { mutableStateOf(criteria) }
     LaunchedEffect(criteria) {
         if (criteria != lastCriteria) {
@@ -464,6 +466,7 @@ internal fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int)->Unit, a
                 focusedContainerColor = White, unfocusedContainerColor = White, unfocusedBorderColor = Line
             )
         )
+        TextButton(onClick={soloFavoritos=!soloFavoritos; category=null; search=""},modifier=Modifier.padding(horizontal=16.dp)){Text(if(soloFavoritos) "Ver todos los productos" else "Mis favoritos (${s.favoritos.size})")}
         LazyVerticalGrid(columns=GridCells.Adaptive(150.dp),state=grid,modifier=Modifier.weight(1f),contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=18.dp,top=4.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(home && s.productos.isNotEmpty()) item(span={GridItemSpan(maxLineSpan)}) {
                 EditorialHero(s.productos.size) {
@@ -508,11 +511,11 @@ internal fun Catalogo(s: AbastoState, vm: AbastoViewModel, abrir: (Int)->Unit, a
                         Glyph("search",Muted,Modifier.size(42.dp))
                         Text(if(s.error && s.productos.isEmpty()) "No pudimos cargar el catálogo" else "No encontramos productos",style=MaterialTheme.typography.titleLarge,color=Deep)
                         Text("Prueba otro término o vuelve a consultar el catálogo.",color=Muted,style=MaterialTheme.typography.bodyMedium)
-                        Primary(if(query.isNotEmpty()||category!=null) "Ver todos los productos" else "Actualizar catálogo",{if(query.isNotEmpty()||category!=null){search="";category=null}else vm.catalogo()})
+                        Primary(if(query.isNotEmpty()||category!=null||soloFavoritos) "Ver todos los productos" else "Actualizar catálogo",{if(query.isNotEmpty()||category!=null||soloFavoritos){search="";category=null;soloFavoritos=false}else vm.catalogo()})
                     }
                 }
             } else items(filtered,key={it.id}){p->
-                ProductTile(p,kinds[p.categoriaId] ?: "all",s.carrito[p.id] ?: 0,!s.busy&&!s.pendiente,{abrir(p.id)},{vm.cantidad(p.id,1)},{vm.cantidad(p.id,-1)})
+                ProductTile(p,kinds[p.categoriaId] ?: "all",s.carrito[p.id] ?: 0,!s.busy&&!s.pendiente,{abrir(p.id)},{vm.cantidad(p.id,1)},{vm.cantidad(p.id,-1)},p.id in s.favoritos,{vm.alternarFavorito(p.id)})
             }
         }
         AnimatedVisibility(s.carrito.isNotEmpty()) {
@@ -642,5 +645,5 @@ internal fun Carrito(s: AbastoState,vm:AbastoViewModel,historial:()->Unit,catalo
             TextButton(onClick=historial,enabled=!s.busy,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Consultar mis pedidos")}
         }
     }
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Confirmar pedido")},text={Text("Se registrará tu pedido y se actualizarán las existencias. El servidor calculará el total definitivo.")},confirmButton={TextButton(onClick={confirm=false;vm.confirmar()}){Text("Confirmar")}},dismissButton={TextButton(onClick={confirm=false}){Text("Volver")}})
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Confirmar pedido")},text={Column(Modifier.verticalScroll(rememberScrollState())) { s.carrito.forEach { (id, qty) -> val p=s.productos.firstOrNull { it.id==id }; Text("$qty × ${p?.nombre ?: "Producto #$id"}: ${p?.let { money(subtotal(it,qty)) } ?: "—"}") }; Text("Total estimado: ${money(cartTotal(s))}"); Text("El servidor verificará precio y existencias.") }},confirmButton={TextButton(onClick={confirm=false;vm.confirmar()}){Text("Confirmar")}},dismissButton={TextButton(onClick={confirm=false}){Text("Volver")}})
 }
