@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from app.database import Base, engine
 from app.routers import acceso, catalogo, pedidos
 
@@ -23,3 +24,6 @@ def health():return {'estado':'ok','nombre':'AbastoConecta'}
 app.include_router(acceso.router)
 app.include_router(catalogo.router)
 app.include_router(pedidos.router)
+
+# Fotografías locales del catálogo; no modifica el contrato REST.
+app.mount("/media/productos", StaticFiles(directory=Path(__file__).parent / "static" / "productos"), name="fotos_productos")
